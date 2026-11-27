@@ -1,89 +1,91 @@
-# cv08 – Transakcie, migrácie a REST API
+# cv09 – Dokončenie aplikácie
 
 *(English version below)*
 
-Teória, príklad krok za krokom a vzor sú na stránke predmetu: [Týždeň 9](https://beata.stehlikova.website.tuke.sk/it/09.html). Vzorová aplikácia beží na <https://sigma.tuke.sk/beata.stehlikova/it/ukazky/cv08/>.
+Teória, príklad krok za krokom a vzor sú na stránke predmetu: [Týždeň 10](https://beata.stehlikova.website.tuke.sk/it/10.html). Vzorová aplikácia beží na <https://sigma.tuke.sk/beata.stehlikova/it/ukazky/cv09/>. Toto cvičenie je za **2 body**.
 
-Čo dnes urobíš: pridáš do formulára checkboxy pre pivot table a zapíšeš ich v transakcii spolu s record, vypíšeš ich v detaile, založíš `sql/migrations/` s migráciami 001 a 002 (index), vyskúšaš `EXPLAIN`, a pridáš REST API, ktoré vracia tie isté dáta ako JSON.
+Pravidlo: **každá tabuľka a každá relácia z tvojho dátového modelu funguje v prehliadači.** Dnes doplníš správu číselníkov pre admina (add / delete), pivot table s atribútmi vo formulári, v detaile a v transakcii, API pre každú tabuľku, `README.md` a hotovú aplikáciu v `it/projekt`.
 
 ## Terminológia
 
-main entity = hlavná tabuľka aplikácie; lookup table = číselník; pivot table = tabuľka väzby M:N; record = jeden riadok; transaction = skupina príkazov SQL, ktoré sa zapíšu všetky alebo žiadny; migration = SQL súbor s jednou zmenou štruktúry; index = pomocná štruktúra databázy na rýchle hľadanie podľa stĺpca; JSON = textový zápis dát pre programy; REST API = adresy, ktoré vracajú JSON; endpoint = jedna adresa API. Všade, kde je vo vzore `recipes` a `categories`, použi svoju main entity a tú svoju lookup table, ktorá je s ňou spojená cez pivot table.
+main entity = hlavná tabuľka; lookup table = číselník; pivot table = tabuľka väzby M:N (bez atribútov alebo s atribútmi, napr. množstvo a jednotka); record = riadok; admin = user s `role = 'admin'`; production = hotová aplikácia na sigma s `debug => false`. Všade, kde je vo vzore `recipes`, `categories`, `ingredients`, `units`, použi svoje tabuľky rovnakého typu.
 
 ## Úlohy
 
-**Úloha 9.1: Repository cv08 z cv07.** Prijmi zadanie *cv08* ([link](https://classroom50.org/tuke-fberg-stehlikova/informacne-technologie-5k/assignments/cv08/accept?k=xzmai3oh)) a repository naklonuj do `~/web/it/cv08` podľa návodu [04 Odovzdávanie](https://beata.stehlikova.website.tuke.sk/navody/04-odovzdavanie.html). Potom v termináli v Kubeflow:
+**Úloha 10.1: Repository cv09 z cv08.** Prijmi zadanie *cv09* ([link](https://classroom50.org/tuke-fberg-stehlikova/informacne-technologie-5k/assignments/cv09/accept?k=xzmai3oh)) a repository naklonuj do `~/web/it/cv09` podľa návodu [04 Odovzdávanie](https://beata.stehlikova.website.tuke.sk/navody/04-odovzdavanie.html). V termináli v Kubeflow:
 
 ```bash
 cd ~/web/it
-cp cv07/config.php cv07/config.example.php cv07/.gitignore cv07/.htaccess cv07/composer.json cv07/composer.lock cv07/index.php cv08/
-cp -r cv07/sql cv07/src cv07/views cv08/
-cd cv08
-mkdir -p sql/migrations
+cp cv08/config.php cv08/config.example.php cv08/.gitignore cv08/.htaccess cv08/composer.json cv08/composer.lock cv08/index.php cv09/
+cp -r cv08/sql cv08/src cv08/views cv09/
+cd cv09
 composer install
 ```
 
-Upload Folder. Kontrola: `…/cv08/` funguje ako cv07. Commit a push: `cv08: štart`.
+Upload Folder. Kontrola: `…/cv09/` funguje ako cv08. Commit a push: `cv09: štart`.
 
-**Úloha 9.2: Migrácie 001 a 002.** Do `sql/migrations/001_users_role_user_id.sql` zapíš príkazy z minulého týždňa (`ALTER TABLE users ADD role …`, `ALTER TABLE <main entity> ADD user_id …`, `UPDATE …`, `ALTER TABLE … ADD FOREIGN KEY …`) s komentárom, že už prebehli. Do `sql/migrations/002_index_<main entity>_<stĺpec>.sql` zapíš `CREATE INDEX` na stĺpec, podľa ktorého hľadáš alebo triediš. Spusti 002 v Adminer → SQL command. Ten istý `INDEX` doplň do `CREATE TABLE` v `sql/schema.sql`. Kontrola: Adminer → tabuľka → **Indexes** ukazuje nový index.
+**Úloha 10.2: LookupController.** Vytvor `src/Controller/LookupController.php` podľa stránky. Do `BaseModel` pridaj `$fields`, `fields()` a `add()`; do modelu lookup table s viac stĺpcami nastav `$fields`. Do `BaseController` pridaj `requireAdmin()`. Každý controller číselníka prepíš na potomka `LookupController`. Kontrola: zoznamy číselníkov fungujú ako doteraz.
 
-**Úloha 9.3: EXPLAIN.** V Adminer spusti `EXPLAIN SELECT * FROM <main entity> WHERE <stĺpec> = '<hodnota>'` a `EXPLAIN SELECT * FROM <main entity> WHERE <stĺpec> LIKE '%<text>%'`. Do tohto `README.md` zapíš pre obidva dotazy `type`, `key`, `rows` a jednou vetou, prečo sa líšia.
+**Úloha 10.3: Pridanie a mazanie v číselníkoch.** Do `list.twig` pridaj formulár a tlačidlo *Zmazať* pre admina. Do `index.php` pridaj pre každý číselník route `POST /<lookup>` a `POST /<lookup>/{id}/delete`. Kontrola: admin pridá záznam do každého číselníka; zmazanie používanej hodnoty vráti hlášku; user dostane pri POST 403.
 
-**Úloha 9.4: Čítanie pivot table.** Do modelu main entity pridaj `get<Lookup>s(int $id)` (JOIN pivot table na lookup table) a `get<Lookup>Ids(int $id)` (`FETCH_COLUMN`). V `show()` pošli výsledok do template a v `show.twig` ho vypíš oddelený čiarkami. Kontrola: detail ukazuje názvy zo seed dát.
+**Úloha 10.4: Čítanie pivot table s atribútmi.** Do modelu main entity pridaj `get<Pivot>(int $id)` (JOIN na lookup table + atribúty). V `show()` pošli výsledok do template, v `show.twig` vypíš tabuľku. Kontrola: detail ukazuje riadky zo seed dát.
 
-**Úloha 9.5: Checkboxy vo formulári.** Do `Request.php` pridaj `postArray()`. Do `form.twig` pridaj `<fieldset>` s checkboxmi `name="<lookup>[]"`, zaškrtnuté podľa poľa `checked`. V `create()`, `store()`, `edit()`, `update()` pošli do template všetky záznamy lookup table a `checked`. Do controllera pridaj `read<Lookup>Ids()`. Kontrola: pri úprave sú zaškrtnuté hodnoty zo seed dát.
+**Úloha 10.5: Riadky vo formulári.** Do `form.twig` pridaj tabuľku riadkov (vyplnené + 3 prázdne) s poľami `<stĺpec>[]`. V `create()`, `edit()`, `store()`, `update()` pošli do template záznamy lookup table a riadky pivot table. Do controllera pridaj `read<Pivot>Rows()` a validáciu riadkov. Kontrola: pri úprave sú riadky vyplnené; chybné množstvo vráti hlášku.
 
-**Úloha 9.6: Zápis pivot table v transakcii.** Do modelu pridaj `private function save<Lookup>s(int $id, array $ids)` (DELETE + INSERT v cykle). `insert()` a `update()` dostanú parameter `array $ids = []` a obidve obaľ `beginTransaction()` / `try` / `commit()` / `catch (Throwable $e)` / `rollBack()` / `throw $e`. V `store()` a `update()` odovzdaj pole id. Kontrola: zmeň zaškrtnutie, ulož; v Adminer má pivot table presne tie riadky.
+**Úloha 10.6: Zápis v transakcii.** Do modelu pridaj `private function save<Pivot>(int $id, array $rows)` (DELETE + INSERT s atribútmi); `insert()` a `update()` dostanú parameter `array $rows = []` a zavolajú ju vnútri transakcie. Kontrola: zmeň množstvo, pridaj riadok, ulož; detail aj Adminer ukazujú nové riadky.
 
-**Úloha 9.7: REST API.** Do `Response.php` pridaj `json()`. Vytvor `src/Controller/ApiController.php` s `index()`, `show()` (aj s hodnotami z pivot table; neznáme id → `['error' => 'Not found']` a 404) a jednou metódou pre lookup table. Do `index.php` pridaj `use` a route `GET /api/<main entity>`, `GET /api/<main entity>/{id}`, `GET /api/<lookup>`. Kontrola: adresy vrátia JSON s diakritikou; neznáme id 404.
+**Úloha 10.7: API pre main entity a každý číselník.** `ApiController` + route `GET /api/<lookup>` pre každý číselník; `show()` main entity vráti aj riadky pivot table s atribútmi. Kontrola: každá adresa vráti JSON.
 
-**Úloha 9.8: Vlastný endpoint.** Vymysli a naprogramuj jednu ďalšiu adresu API (napr. `/api/<main entity>?q=`, `/api/<lookup>/{id}/<main entity>`, `/api/stats`). Do tohto `README.md` zapíš adresu, príklad odpovede a na čo by ju program použil.
+**Úloha 10.8: Prenos s pomocou AI.** Pri 10.2–10.7 smieš použiť AI s presným zadaním (vzor promptu je na stránke). Každý vygenerovaný riadok musíš vedieť vysvetliť pri obhajobe.
 
-**Úloha 9.9: Odovzdanie a kontrola na sigma.** Commit a push. Na GitHub skontroluj `sql/migrations/`, `ApiController.php`, `Response::json()`, `Request::postArray()`, model s `beginTransaction`. `config.php` a `vendor/` tam nie sú. Upload Folder; na sigma over checkboxy, detail, `/api/…` a 404.
+**Úloha 10.9: README.md.** Napíš `README.md` podľa [README-sablona.md](https://beata.stehlikova.website.tuke.sk/it/README-sablona.md): čo aplikácia robí, dátový model (ER diagram + tabuľka typov), spustenie, účty, adresy, API, vlastné pravidlá (8.8, 9.8) a výsledok EXPLAIN (9.3). Kontrola: GitHub zobrazí README s diagramom.
 
-**Hodnotenie:** 1 bod. Commit a push najneskôr do nasledujúceho cvičenia.
+**Úloha 10.10: Finálna aplikácia.** Commit a push. V Kubeflow `cd ~/web/it && rsync -a --exclude .git cv09/ projekt/`; v `projekt/config.php` nastav `'debug' => false`; Upload Folder priečinka `projekt`. Kontrola podľa Definition of Done celej aplikácie na stránke.
+
+**Hodnotenie:** 2 body. Commit a push najneskôr do záverečnej obhajoby.
 
 ---
 
-# cv08 – Transactions, migrations and REST API
+# cv09 – Finishing the application
 
-Theory, a step-by-step example and the sample are on the course page: [Week 9](https://beata.stehlikova.website.tuke.sk/it/09.html). The sample application runs at <https://sigma.tuke.sk/beata.stehlikova/it/ukazky/cv08/>.
+Theory, a step-by-step example and the sample are on the course page: [Week 10](https://beata.stehlikova.website.tuke.sk/it/10.html). The sample application runs at <https://sigma.tuke.sk/beata.stehlikova/it/ukazky/cv09/>. This lab is worth **2 points**.
 
-What you do today: add checkboxes for the pivot table to the form and write them in a transaction together with the record, print them in the detail, create `sql/migrations/` with migrations 001 and 002 (index), try `EXPLAIN`, and add a REST API that returns the same data as JSON.
+The rule: **every table and every relationship of your data model works in the browser.** Today you add lookup table management for the admin (add / delete), the pivot table with attributes in the form, in the detail and in a transaction, an API for every table, `README.md` and the finished application in `it/projekt`.
 
 ## Terminology
 
-main entity = the application's main table; lookup table = a code list; pivot table = an M:N link table; record = one row; transaction = a group of SQL commands written all or none; migration = an SQL file with one structure change; index = an auxiliary database structure for fast lookup by a column; JSON = a text notation of data for programs; REST API = addresses that return JSON; endpoint = one API address. Wherever the sample has `recipes` and `categories`, use your main entity and the lookup table of yours connected to it through a pivot table.
+main entity = the main table; lookup table = a code list; pivot table = an M:N link table (without attributes or with attributes, e.g. amount and unit); record = a row; admin = a user with `role = 'admin'`; production = the finished application on sigma with `debug => false`. Wherever the sample has `recipes`, `categories`, `ingredients`, `units`, use your tables of the same type.
 
 ## Tasks
 
-**Task 9.1: Repository cv08 from cv07.** Accept the assignment *cv08* ([link](https://classroom50.org/tuke-fberg-stehlikova/informacne-technologie-5k/assignments/cv08/accept?k=xzmai3oh)) and clone the repository into `~/web/it/cv08` following the guide [04 Submitting](https://beata.stehlikova.website.tuke.sk/navody/04-odovzdavanie.html). Then in the terminal in Kubeflow:
+**Task 10.1: Repository cv09 from cv08.** Accept the assignment *cv09* ([link](https://classroom50.org/tuke-fberg-stehlikova/informacne-technologie-5k/assignments/cv09/accept?k=xzmai3oh)) and clone the repository into `~/web/it/cv09` following the guide [04 Submitting](https://beata.stehlikova.website.tuke.sk/navody/04-odovzdavanie.html). In the terminal in Kubeflow:
 
 ```bash
 cd ~/web/it
-cp cv07/config.php cv07/config.example.php cv07/.gitignore cv07/.htaccess cv07/composer.json cv07/composer.lock cv07/index.php cv08/
-cp -r cv07/sql cv07/src cv07/views cv08/
-cd cv08
-mkdir -p sql/migrations
+cp cv08/config.php cv08/config.example.php cv08/.gitignore cv08/.htaccess cv08/composer.json cv08/composer.lock cv08/index.php cv09/
+cp -r cv08/sql cv08/src cv08/views cv09/
+cd cv09
 composer install
 ```
 
-Upload Folder. Check: `…/cv08/` works like cv07. Commit and push: `cv08: štart`.
+Upload Folder. Check: `…/cv09/` works like cv08. Commit and push: `cv09: štart`.
 
-**Task 9.2: Migrations 001 and 002.** Into `sql/migrations/001_users_role_user_id.sql` write last week's commands (`ALTER TABLE users ADD role …`, `ALTER TABLE <main entity> ADD user_id …`, `UPDATE …`, `ALTER TABLE … ADD FOREIGN KEY …`) with a comment that they have already run. Into `sql/migrations/002_index_<main entity>_<column>.sql` write `CREATE INDEX` on the column you search or sort by. Run 002 in Adminer → SQL command. Add the same `INDEX` into `CREATE TABLE` in `sql/schema.sql`. Check: Adminer → table → **Indexes** shows the new index.
+**Task 10.2: LookupController.** Create `src/Controller/LookupController.php` following the page. Add `$fields`, `fields()` and `add()` to `BaseModel`; set `$fields` in the model of a lookup table with more columns. Add `requireAdmin()` to `BaseController`. Rewrite every lookup table controller as a child of `LookupController`. Check: the lookup table lists work as before.
 
-**Task 9.3: EXPLAIN.** In Adminer run `EXPLAIN SELECT * FROM <main entity> WHERE <column> = '<value>'` and `EXPLAIN SELECT * FROM <main entity> WHERE <column> LIKE '%<text>%'`. Into this `README.md` write `type`, `key`, `rows` for both queries and one sentence on why they differ.
+**Task 10.3: Adding and deleting in lookup tables.** Add the form and the *Zmazať* button for the admin to `list.twig`. Add the routes `POST /<lookup>` and `POST /<lookup>/{id}/delete` for every lookup table to `index.php`. Check: the admin adds a record to every lookup table; deleting a used value returns a message; a user gets 403 on POST.
 
-**Task 9.4: Reading the pivot table.** Add `get<Lookup>s(int $id)` (JOIN of the pivot table to the lookup table) and `get<Lookup>Ids(int $id)` (`FETCH_COLUMN`) to the main entity model. In `show()` pass the result to the template and print it comma-separated in `show.twig`. Check: the detail shows the names from the seed data.
+**Task 10.4: Reading the pivot table with attributes.** Add `get<Pivot>(int $id)` (JOIN to the lookup table + attributes) to the main entity model. In `show()` pass the result to the template, print a table in `show.twig`. Check: the detail shows the rows from the seed data.
 
-**Task 9.5: Checkboxes in the form.** Add `postArray()` to `Request.php`. Add a `<fieldset>` with checkboxes `name="<lookup>[]"` to `form.twig`, ticked according to the array `checked`. In `create()`, `store()`, `edit()`, `update()` pass all lookup table records and `checked` to the template. Add `read<Lookup>Ids()` to the controller. Check: when editing, the values from the seed data are ticked.
+**Task 10.5: Rows in the form.** Add a table of rows (filled + 3 empty) with the fields `<column>[]` to `form.twig`. In `create()`, `edit()`, `store()`, `update()` pass the lookup table records and the pivot table rows to the template. Add `read<Pivot>Rows()` and the row validation to the controller. Check: when editing, the rows are filled; a wrong amount returns a message.
 
-**Task 9.6: Writing the pivot table in a transaction.** Add `private function save<Lookup>s(int $id, array $ids)` (DELETE + INSERT in a loop) to the model. `insert()` and `update()` get the parameter `array $ids = []`; wrap both in `beginTransaction()` / `try` / `commit()` / `catch (Throwable $e)` / `rollBack()` / `throw $e`. In `store()` and `update()` pass the array of ids. Check: change the ticks, save; in Adminer the pivot table has exactly those rows.
+**Task 10.6: Writing in a transaction.** Add `private function save<Pivot>(int $id, array $rows)` (DELETE + INSERT with attributes) to the model; `insert()` and `update()` get the parameter `array $rows = []` and call it inside the transaction. Check: change an amount, add a row, save; the detail and Adminer show the new rows.
 
-**Task 9.7: REST API.** Add `json()` to `Response.php`. Create `src/Controller/ApiController.php` with `index()`, `show()` (with the pivot table values; unknown id → `['error' => 'Not found']` and 404) and one method for a lookup table. Add the `use` and the routes `GET /api/<main entity>`, `GET /api/<main entity>/{id}`, `GET /api/<lookup>` to `index.php`. Check: the addresses return JSON with diacritics; an unknown id 404.
+**Task 10.7: An API for the main entity and every lookup table.** `ApiController` + a route `GET /api/<lookup>` for every lookup table; the main entity `show()` returns the pivot table rows with attributes too. Check: every address returns JSON.
 
-**Task 9.8: Your own endpoint.** Invent and program one more API address (e.g. `/api/<main entity>?q=`, `/api/<lookup>/{id}/<main entity>`, `/api/stats`). Into this `README.md` write the address, an example response and what a program would use it for.
+**Task 10.8: Transfer with the help of AI.** In 10.2–10.7 you may use AI with a precise assignment (a sample prompt is on the page). You must be able to explain every generated line at the defence.
 
-**Task 9.9: Submission and check on sigma.** Commit and push. On GitHub check `sql/migrations/`, `ApiController.php`, `Response::json()`, `Request::postArray()`, the model with `beginTransaction`. `config.php` and `vendor/` are not there. Upload Folder; on sigma verify the checkboxes, the detail, `/api/…` and 404.
+**Task 10.9: README.md.** Write `README.md` following [README-sablona.md](https://beata.stehlikova.website.tuke.sk/it/README-sablona.md): what the application does, the data model (ER diagram + a table of types), running it, accounts, addresses, API, own rules (8.8, 9.8) and the EXPLAIN result (9.3). Check: GitHub shows the README with the diagram.
 
-**Grading:** 1 point. Commit and push by the next lab at the latest.
+**Task 10.10: The final application.** Commit and push. In Kubeflow `cd ~/web/it && rsync -a --exclude .git cv09/ projekt/`; in `projekt/config.php` set `'debug' => false`; Upload Folder of the folder `projekt`. Check against the Definition of Done of the whole application on the page.
+
+**Grading:** 2 points. Commit and push by the final defence at the latest.
