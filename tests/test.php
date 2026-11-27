@@ -1,12 +1,13 @@
 <?php
-// Autograder cv08: 10 kontrol × 10 bodov. Spúšťa sa v GitHub Actions (.github/workflows/classroom.yml) alebo lokálne: php tests/test.php
+// Autograder cv09: 10 kontrol × 10 bodov. Spúšťa sa v GitHub Actions (.github/workflows/classroom.yml) alebo lokálne: php tests/test.php
 declare(strict_types=1);
 
 $root = dirname(__DIR__);
-$prefix = '/student/test.user/it/cv08';
+$prefix = '/student/test.user/it/cv09';
 $port = 8765;
 $score = 0;
 $results = [];
+$cookies = [];
 
 function check(string $name, bool $ok, string $hint = ''): void
 {
@@ -15,11 +16,25 @@ function check(string $name, bool $ok, string $hint = ''): void
     $results[] = sprintf('%s %s%s', $ok ? '✔' : '✘', $name, $ok || $hint === '' ? '' : "  → $hint");
 }
 
-/** HTTP GET na php -S; vráti [stavový kód, telo, hlavičky (kľúče malými písmenami)]. */
-function get(string $path): array
+/** HTTP požiadavka na php -S; vráti [stavový kód, telo, hlavičky]. Cookies si pamätá v $cookies (cookie jar ako prehliadač). */
+function req(string $method, string $path, array $data = [], bool $withCookies = true): array
 {
-    global $prefix, $port;
-    $ctx  = stream_context_create(['http' => ['method' => 'GET', 'ignore_errors' => true, 'timeout' => 10, 'follow_location' => 0]]);
+    global $prefix, $port, $cookies;
+    $header = '';
+    if ($withCookies && $cookies !== []) {
+        $pairs = [];
+        foreach ($cookies as $k => $v) {
+            $pairs[] = "$k=$v";
+        }
+        $header .= 'Cookie: ' . implode('; ', $pairs) . "\r\n";
+    }
+    $opts = ['method' => $method, 'ignore_errors' => true, 'timeout' => 10, 'follow_location' => 0];
+    if ($method === 'POST') {
+        $header .= "Content-Type: application/x-www-form-urlencoded\r\n";
+        $opts['content'] = http_build_query($data);
+    }
+    $opts['header'] = $header;
+    $ctx = stream_context_create(['http' => $opts]);
     $body = @file_get_contents("http://127.0.0.1:$port$prefix$path", false, $ctx);
     $status = 0;
     $headers = [];
@@ -28,10 +43,29 @@ function get(string $path): array
             $status = (int) $m[1];
         } elseif (str_contains($h, ':')) {
             [$k, $v] = explode(':', $h, 2);
-            $headers[strtolower(trim($k))] = trim($v);
+            $k = strtolower(trim($k));
+            $v = trim($v);
+            if ($k === 'set-cookie') {
+                if (preg_match('/^([^=]+)=([^;]*)/', $v, $c)) {
+                    $cookies[$c[1]] = $c[2];
+                }
+            } else {
+                $headers[$k] = $v;
+            }
         }
     }
     return [$status, (string) $body, $headers];
+}
+
+function get(string $path): array
+{
+    return req('GET', $path);
+}
+
+function csrf(string $path): string
+{
+    [, $html] = get($path);
+    return preg_match('/name=["\']csrf["\']\s+value=["\']([^"\']+)["\']/', $html, $m) ? $m[1] : '';
 }
 
 function isJson(array $headers): bool
@@ -40,21 +74,29 @@ function isJson(array $headers): bool
 }
 
 // --- statické kontroly súborov -------------------------------------------------
-$migrations = glob("$root/sql/migrations/*.sql") ?: [];
-$migAll = '';
-foreach ($migrations as $f) {
-    $migAll .= (string) file_get_contents($f);
+$lookupCtl = @file_get_contents("$root/src/Controller/LookupController.php") ?: '';
+$children  = 0;
+foreach (glob("$root/src/Controller/*.php") as $f) {
+    if (preg_match('/extends\s+LookupController\b/', (string) file_get_contents($f))) {
+        $children++;
+    }
 }
-check('sql/migrations/: aspoň dva súbory .sql, jeden s CREATE INDEX',
-    count($migrations) >= 2 && preg_match('/CREATE\s+INDEX/i', $migAll) === 1,
-    'priečinok sql/migrations/ so súbormi 001_….sql (ALTER TABLE z týždňa 8) a 002_….sql (CREATE INDEX) (úloha 9.2)');
+check('src/Controller/LookupController.php: abstract, store() a delete(); aspoň 2 controllery z neho dedia',
+    preg_match('/abstract\s+class\s+LookupController/', $lookupCtl) === 1 && str_contains($lookupCtl, 'function store(') && str_contains($lookupCtl, 'function delete(') && $children >= 2,
+    "LookupController s index(), store(), delete(); controller každého číselníka: extends LookupController (nájdených $children) (úloha 10.2)");
 
-$schema = @file_get_contents("$root/sql/schema.sql") ?: '';
-check('sql/schema.sql: INDEX na stĺpec (okrem PRIMARY a FOREIGN KEY)',
-    preg_match('/(?<!PRIMARY )(?<!UNIQUE )\bINDEX\s+`?\w+`?\s*\(/i', $schema) === 1 || preg_match('/CREATE\s+INDEX/i', $schema) === 1,
-    'riadok INDEX idx_… (stĺpec) v CREATE TABLE main entity, rovnaký ako v migrácii 002 (úloha 9.2)');
+$baseModel = @file_get_contents("$root/src/Model/BaseModel.php") ?: '';
+$baseCtl   = @file_get_contents("$root/src/Controller/BaseController.php") ?: '';
+check('BaseModel: fields() a add(); BaseController: requireAdmin()',
+    preg_match('/function\s+fields\s*\(/', $baseModel) === 1 && preg_match('/function\s+add\s*\(/', $baseModel) === 1 && preg_match('/function\s+requireAdmin\s*\(/', $baseCtl) === 1,
+    'BaseModel::fields(), BaseModel::add(array $data), BaseController::requireAdmin() (úloha 10.2)');
 
-// Model main entity = súbor v src/Model/ s beginTransaction
+$list = @file_get_contents("$root/views/list.twig") ?: '';
+check('views/list.twig: formulár pre admina (fields) a mazanie (/delete) s csrf_field()',
+    str_contains($list, 'fields') && str_contains($list, '/delete') && str_contains($list, 'csrf_field'),
+    'formulár z fields a tlačidlo Zmazať (POST …/{id}/delete s {{ csrf_field() }}) len pre admina (úloha 10.3)');
+
+// model main entity = súbor s beginTransaction; musí mať aspoň 2 metódy save…() (pivot bez atribútov + pivot s atribútmi)
 $mainModel = '';
 foreach (glob("$root/src/Model/*.php") as $f) {
     $c = (string) file_get_contents($f);
@@ -63,118 +105,111 @@ foreach (glob("$root/src/Model/*.php") as $f) {
         break;
     }
 }
-check('Model main entity: beginTransaction(), commit() a rollBack()',
-    $mainModel !== '' && str_contains($mainModel, 'commit(') && str_contains($mainModel, 'rollBack('),
-    'insert() a update() v modeli obalené beginTransaction() / try / commit() / catch / rollBack() (úloha 9.6)');
+preg_match_all('/function\s+save\w+\s*\(/', $mainModel, $mm);
+$saves = count($mm[0]);
+preg_match_all('/function\s+get\w+\s*\(int\s+\$\w+\)/', $mainModel, $mg);
+check('Model main entity: aspoň 2 metódy save…() (obidve pivot table) v transakcii a metóda get…() s JOIN pre pivot s atribútmi',
+    $saves >= 2 && preg_match('/JOIN\s+\w+(\s+(AS\s+)?\w+)?\s+ON/i', $mainModel) === 1,
+    "nájdených save…(): $saves; get<Pivot>() s JOIN na lookup table a save<Pivot>() s DELETE + INSERT s atribútmi (úlohy 10.4, 10.6)");
 
 $form = @file_get_contents("$root/views/form.twig") ?: '';
-check('views/form.twig: checkbox s name="…[]"',
-    preg_match('/type=["\']checkbox["\'][^>]*name=["\']\w+\[\]["\']|name=["\']\w+\[\]["\'][^>]*type=["\']checkbox["\']/i', $form) === 1,
-    '<input type="checkbox" name="<lookup>[]" value="{{ c.id }}"> pre každý záznam lookup table (úloha 9.5)');
+preg_match_all('/name=["\'](\w+)\[\]["\']/', $form, $mf);
+$arrayFields = array_unique($mf[1]);
+check('views/form.twig: riadky pivot table s atribútmi – aspoň 2 rôzne polia name="…[]" (lookup + atribút)',
+    count($arrayFields) >= 2,
+    'polia <lookup>_id[], <atribút>[] … v každom riadku (nájdené: ' . implode(', ', $arrayFields) . ') (úloha 10.5)');
 
-$response = @file_get_contents("$root/src/Http/Response.php") ?: '';
-$request  = @file_get_contents("$root/src/Http/Request.php") ?: '';
-check('src/Http/Response.php: json(); src/Http/Request.php: postArray()',
-    preg_match('/function\s+json\s*\(/', $response) === 1 && preg_match('/function\s+postArray\s*\(/', $request) === 1,
-    'static metóda Response::json(array $data, int $status = 200) a metóda Request::postArray(string $key) (úlohy 9.5, 9.7)');
-
-$api = @file_get_contents("$root/src/Controller/ApiController.php") ?: '';
-$ix  = @file_get_contents("$root/index.php") ?: '';
-preg_match_all('#->get\(\s*[\'"](/api/[^\'"]+)[\'"]#', $ix, $mm);
-$apiRoutes = $mm[1];
-check('src/Controller/ApiController.php s Response::json(); index.php: aspoň 3 route /api/…',
-    $api !== '' && str_contains($api, 'Response::json') && count($apiRoutes) >= 3,
-    'ApiController s metódami, ktoré vracajú Response::json(); route GET /api/<entita>, /api/<entita>/{id}, /api/<lookup> (úloha 9.7)');
+$readme = @file_get_contents("$root/README.md") ?: '';
+$sections = 0;
+foreach (['/erDiagram/u', '/API/u', '/spusten|running|install/iu', '/účt|Účt|accounts|account/iu', '/adres|address/iu'] as $re) {
+    if (preg_match($re, $readme)) {
+        $sections++;
+    }
+}
+check('README.md: dokumentácia aplikácie (ER diagram, spustenie, účty, adresy, API), nie zadanie',
+    strlen($readme) > 1500 && $sections >= 4 && !str_contains($readme, 'Úloha 10.1'),
+    "README podľa README-sablona.md: erDiagram, Spustenie, Účty, Adresy, API (nájdené sekcie: $sections/5, dĺžka " . strlen($readme) . ') (úloha 10.9)');
 
 // --- HTTP kontroly cez php -S ----------------------------------------------------
 $cmd = sprintf('php -S 127.0.0.1:%d %s > /dev/null 2>&1 & echo $!', $port, escapeshellarg("$root/tests/router.php"));
 $pid = (int) trim((string) shell_exec($cmd));
 usleep(800000);
 
-// Kandidáti: main entity = route '/api/X/{id}'; lookup = route '/api/Y' bez {id}, rôzna od main entity.
-// Pri viacerých kandidátoch (vlastný endpoint z 9.8, /api/<lookup>/{id} z obhajoby) sa vyberie ten, ktorý sa správa správne.
-$entityCandidates = [];
-$plainCandidates  = [];
-foreach ($apiRoutes as $r) {
-    if (preg_match('#^(/api/[a-z0-9_\-]+)/\{[a-z_]+\}$#i', $r, $m)) {
-        $entityCandidates[] = $m[1];
-    } elseif (preg_match('#^/api/[a-z0-9_\-]+$#i', $r)) {
-        $plainCandidates[] = $r;
+$ix = @file_get_contents("$root/index.php") ?: '';
+preg_match_all('#->get\(\s*[\'"](/api/[a-z0-9_\-]+)[\'"]#i', $ix, $ma);
+$apiPlain = array_values(array_unique($ma[1]));                           // /api/recipes, /api/categories, …
+preg_match_all('#->get\(\s*[\'"](/api/[a-z0-9_\-]+)/\{[a-z_]+\}[\'"]#i', $ix, $me);
+$entityCandidates = array_values(array_unique($me[1])) ?: ['/api/recipes'];
+$entity = $entityCandidates[0];
+
+$lists = 0;                                                               // koľko route /api/X vráti JSON pole záznamov
+$why   = [];
+foreach ($apiPlain as $p) {
+    [$s, $b, $h] = get($p);
+    $j = json_decode($b, true);
+    if ($s === 200 && isJson($h) && is_array($j) && array_is_list($j)) {
+        $lists++;
+    } else {
+        $why[] = "$p → $s";                                               // vlastný endpoint (napr. /api/stats) môže vrátiť objekt – nepočíta sa, nevadí
     }
 }
-if ($entityCandidates === []) {
-    $entityCandidates = ['/api/recipes'];
-}
+check("GET /api/<main entity> a GET /api/<lookup>: aspoň 4 route /api/… bez {id} vracajú 200 JSON pole ($lists z " . count($apiPlain) . ')',
+    $lists >= 4,
+    'route GET /api/<main entity> a GET /api/<lookup> pre každý číselník v index.php; každá vracia Response::json(getAll()) ' . ($why ? '(bez poľa: ' . implode(', ', $why) . ')' : '') . ' (úloha 10.7)');
 
-// main entity: prvý kandidát, ktorého /api/X vráti JSON pole a /api/X/<id> objekt s poľom (pivot hodnoty); inak prvý kandidát
-$entity = $entityCandidates[0];
-$list   = null;
-$one    = null;
-$sList  = 0;
-$hList  = [];
-$sOne   = 0;
-$hOne   = [];
-$firstId = 1;
+// main entity = kandidát /api/X/{id}, ktorého detail má aspoň 2 kľúče s poľom (obidve pivot table); inak prvý kandidát
+$s = 0; $h = []; $one = null; $arrKeys = 0; $firstId = 1;
 foreach ($entityCandidates as $cand) {
-    [$s1, $b1, $h1] = get($cand);
-    $l = json_decode($b1, true);
-    $okL = $s1 === 200 && isJson($h1) && is_array($l) && array_is_list($l) && $l !== [] && isset($l[0]['id']);
-    $id = $okL ? (int) $l[0]['id'] : 1;
+    [$s1, $b1] = get($cand);
+    $lst = json_decode($b1, true);
+    $id = is_array($lst) && isset($lst[0]['id']) ? (int) $lst[0]['id'] : 1;
     [$s2, $b2, $h2] = get("$cand/$id");
     $o = json_decode($b2, true);
-    $hasArr = false;
+    $keys = 0;
     foreach (is_array($o) ? $o : [] as $v) {
         if (is_array($v)) {
-            $hasArr = true;
+            $keys++;
         }
     }
-    $okO = $s2 === 200 && isJson($h2) && is_array($o) && isset($o['id']) && (int) $o['id'] === $id && $hasArr;
-    if ($list === null || ($okL && $okO)) {          // prvý kandidát ako záloha; kandidát, ktorý prešiel, ho nahradí
-        $entity = $cand;
-        [$list, $sList, $hList, $firstId] = [$l, $s1, $h1, $id];
-        [$one, $sOne, $hOne, $oneHasArr] = [$o, $s2, $h2, $hasArr];
+    if ($one === null || $keys >= 2) {
+        [$entity, $firstId, $s, $one, $h, $arrKeys] = [$cand, $id, $s2, $o, $h2, $keys];
     }
-    if ($okL && $okO) {
+    if ($keys >= 2) {
         break;
     }
 }
-$okList = $sList === 200 && isJson($hList) && is_array($list) && array_is_list($list) && $list !== [] && isset($list[0]['id']);
-check("GET $entity → 200, Content-Type application/json, pole záznamov",
-    $okList,
-    "stavový kód $sList, Content-Type: " . ($hList['content-type'] ?? '(žiadny)') . '; telo má byť JSON pole objektov s kľúčom id (seed.sql má mať záznamy)');
+check("GET $entity/$firstId → JSON objekt s aspoň 2 kľúčmi s poľom (obidve pivot table)",
+    $s === 200 && isJson($h) && is_array($one) && $arrKeys >= 2,
+    "stavový kód $s, kľúčov s poľom: $arrKeys; show() v ApiController pridá kľúč pre každú pivot table (úloha 10.7)");
 
-check("GET $entity/$firstId → 200 JSON objekt s id a s hodnotami z pivot table (pole)",
-    $sOne === 200 && isJson($hOne) && is_array($one) && isset($one['id']) && (int) $one['id'] === $firstId && ($oneHasArr ?? false),
-    "stavový kód $sOne; show() má vrátiť jeden record ako objekt a v ňom kľúč s poľom hodnôt z pivot table (napr. \"categories\": [...]) (úloha 9.7)");
-
-[$s, $b, $h] = get("$entity/999999");
-$err = json_decode($b, true);
-check("GET $entity/999999 → 404 a JSON s kľúčom error",
-    $s === 404 && isJson($h) && is_array($err) && isset($err['error']),
-    "stavový kód $s; pri neznámom id Response::json(['error' => 'Not found'], 404) (úloha 9.7)");
-
-// lookup: ktorýkoľvek kandidát (rôzny od main entity), ktorý vráti JSON pole záznamov
-$lookupOk   = false;
-$lookupName = '';
-$lookupWhy  = [];
-foreach ($plainCandidates as $cand) {
-    if ($cand === $entity) {
-        continue;
-    }
-    [$s, $b, $h] = get($cand);
-    $lk = json_decode($b, true);
-    if ($s === 200 && isJson($h) && is_array($lk) && array_is_list($lk) && $lk !== []) {
-        $lookupOk   = true;
-        $lookupName = $cand;
+// lookup s POST route: prvá route ->post('/X', [..., 'store'])
+preg_match_all('#->post\(\s*[\'"](/[a-z0-9_\-]+)[\'"]\s*,\s*\[[^\]]*[\'"]store[\'"]#i', $ix, $mp);
+$lookupRoute = '';
+foreach ($mp[1] as $r) {
+    if ('/api' . $r !== $entity) {                                        // POST /recipes je store main entity, nie číselník – preskočiť
+        $lookupRoute = $r;
         break;
     }
-    $lookupWhy[] = "$cand → $s" . (isJson($h) ? '' : ' (nie JSON)');
 }
-check('GET /api/<lookup> → 200 JSON pole záznamov lookup table' . ($lookupName !== '' ? " ($lookupName)" : ''),
-    $lookupOk,
-    $plainCandidates === [] || array_diff($plainCandidates, [$entity]) === []
-        ? 'v index.php chýba route GET /api/<lookup> (bez {id}) (úloha 9.7)'
-        : 'žiadna route bez {id} okrem main entity nevrátila JSON pole: ' . implode(', ', $lookupWhy) . ' (metóda pre lookup table má vrátiť Response::json(getAll()))');
+$lookupIsLookup = $lookupRoute !== '';
+// bez prihlásenia: POST /<lookup>/1/delete → redirect na /login (302)
+$tok = csrf('/login');                                                    // token z formulára prihlásenia (zoznam číselníka bez admina formulár nemá)
+[$sAnon] = req('POST', "$lookupRoute/1/delete", ['csrf' => $tok]);
+check("POST $lookupRoute/1/delete bez prihlásenia → 302 (redirect na /login)",
+    $lookupIsLookup && $sAnon === 302,
+    $lookupRoute === '' ? 'v index.php chýba route POST /<lookup> → store (úloha 10.3)' : "stavový kód $sAnon; requireAdmin() volá requireLogin() → redirect (úloha 10.3)");
+
+// prihlásený user bez roly admin: POST /<lookup> → 403
+$user = 'tester' . random_int(1000, 9999);
+$t = csrf('/register');
+req('POST', '/register', ['username' => $user, 'password' => 'Heslo1234', 'password2' => 'Heslo1234', 'email' => "$user@example.com", 'csrf' => $t]);
+$t = csrf('/login');
+[$sLogin] = req('POST', '/login', ['username' => $user, 'password' => 'Heslo1234', 'csrf' => $t]);
+$t = csrf($lookupRoute !== '' ? $lookupRoute : '/');
+[$sUser, $bUser] = req('POST', $lookupRoute, ['name' => 'test', 'csrf' => $t]);
+check("POST $lookupRoute ako prihlásený user (bez roly admin) → 403",
+    $lookupIsLookup && $sLogin === 302 && $sUser === 403,
+    "login $sLogin, POST $sUser; store() v LookupController začína requireAdmin() → 403 pre rolu user (úloha 10.3)");
 
 if ($pid) {
     exec("kill $pid 2>/dev/null");
