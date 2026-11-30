@@ -128,7 +128,7 @@ foreach (['/erDiagram/u', '/API/u', '/spusten|running|install/iu', '/účt|Účt
 }
 check('README.md: dokumentácia aplikácie (ER diagram, spustenie, účty, adresy, API), nie zadanie',
     strlen($readme) > 1500 && $sections >= 4 && !str_contains($readme, 'Úloha 10.1'),
-    "README podľa README-sablona.md: erDiagram, Spustenie, Účty, Adresy, API (nájdené sekcie: $sections/5, dĺžka " . strlen($readme) . ') (úloha 10.9)');
+    (str_contains($readme, 'Úloha 10.1') ? 'README.md stále obsahuje text zadania (Úloha 10.1 …) – nahraď celý súbor dokumentáciou svojej aplikácie; ' : '') . "README podľa README-sablona.md: erDiagram, Spustenie, Účty, Adresy, API (nájdené sekcie: $sections/5, dĺžka " . strlen($readme) . ') (úloha 10.9)');
 
 // --- HTTP kontroly cez php -S ----------------------------------------------------
 $cmd = sprintf('php -S 127.0.0.1:%d %s > /dev/null 2>&1 & echo $!', $port, escapeshellarg("$root/tests/router.php"));
@@ -200,16 +200,46 @@ check("POST $lookupRoute/1/delete bez prihlásenia → 302 (redirect na /login)"
     $lookupRoute === '' ? 'v index.php chýba route POST /<lookup> → store (úloha 10.3)' : "stavový kód $sAnon; requireAdmin() volá requireLogin() → redirect (úloha 10.3)");
 
 // prihlásený user bez roly admin: POST /<lookup> → 403
+// Testovací user sa vloží priamo do databázy (rola user): registrácia cez formulár závisí od vlastných pravidiel hesla v každej aplikácii.
 $user = 'tester' . random_int(1000, 9999);
-$t = csrf('/register');
-req('POST', '/register', ['username' => $user, 'password' => 'Heslo1234', 'password2' => 'Heslo1234', 'email' => "$user@example.com", 'csrf' => $t]);
+$pass = 'Heslo1234';
+$created = false;
+try {
+    $cfg = require "$root/config.php";
+    $pdo = new PDO("mysql:host={$cfg['host']};dbname={$cfg['dbname']};charset=utf8mb4", $cfg['user'], $cfg['pass'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $cols = $pdo->query('SHOW COLUMNS FROM users')->fetchAll(PDO::FETCH_COLUMN);
+    $passCol = current(array_filter($cols, fn ($c) => stripos($c, 'pass') !== false)) ?: 'password_hash';
+    $nameCol = in_array('username', $cols, true) ? 'username' : (current(array_filter($cols, fn ($c) => preg_match('/name|login|mail/i', $c) === 1)) ?: 'username');
+    $data = [$nameCol => $user, $passCol => password_hash($pass, PASSWORD_DEFAULT)];
+    if (in_array('role', $cols, true)) {
+        $data['role'] = 'user';
+    }
+    if (in_array('email', $cols, true) && !isset($data['email'])) {
+        $data['email'] = "$user@example.com";
+    }
+    $pdo->prepare('INSERT INTO users (' . implode(', ', array_keys($data)) . ') VALUES (' . implode(', ', array_fill(0, count($data), '?')) . ')')->execute(array_values($data));
+    $created = true;
+} catch (Throwable $e) {
+    $created = false;
+}
+if (!$created) {                                                          // záloha: registrácia cez formulár
+    $t = csrf('/register');
+    req('POST', '/register', ['username' => $user, 'password' => $pass, 'password2' => $pass, 'email' => "$user@example.com", 'csrf' => $t]);
+}
 $t = csrf('/login');
-[$sLogin] = req('POST', '/login', ['username' => $user, 'password' => 'Heslo1234', 'csrf' => $t]);
-$t = csrf($lookupRoute !== '' ? $lookupRoute : '/');
+[$sLogin] = req('POST', '/login', ['username' => $user, 'password' => $pass, 'csrf' => $t]);
+// platný CSRF token prihláseného usera: z prvej stránky, ktorá má formulár (zoznam číselníka ho pre rolu user nemá, layout má odhlásenie)
+$t = '';
+foreach (array_filter([$lookupRoute, '/', substr($entity, 4) . '/new', '/login']) as $page) {
+    $t = csrf($page);
+    if ($t !== '') {
+        break;
+    }
+}
 [$sUser, $bUser] = req('POST', $lookupRoute, ['name' => 'test', 'csrf' => $t]);
 check("POST $lookupRoute ako prihlásený user (bez roly admin) → 403",
-    $lookupIsLookup && $sLogin === 302 && $sUser === 403,
-    "login $sLogin, POST $sUser; store() v LookupController začína requireAdmin() → 403 pre rolu user (úloha 10.3)");
+    $lookupIsLookup && $sLogin === 302 && $t !== '' && $sUser === 403,
+    ($sLogin !== 302 ? "prihlásenie testovacieho usera vrátilo $sLogin (čaká sa 302); " : '') . ($t === '' ? 'na stránkach prihláseného usera chýba csrf_field(); ' : '') . "POST $sUser; store() v LookupController začína requireAdmin() → 403 pre rolu user (úloha 10.3)");
 
 if ($pid) {
     exec("kill $pid 2>/dev/null");
